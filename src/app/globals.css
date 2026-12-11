@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f8f7f5; color: #292526; font-family: Arial, Helvetica, sans-serif; }
+button, input, textarea, select { font: inherit; }
+a { color: inherit; text-decoration: none; }
+.panel { border: 1px solid #ece8e5; background: white; border-radius: 16px; box-shadow: 0 8px 28px rgba(45, 30, 30, .035); }
+.field { width: 100%; border: 1px solid #e4dfdc; border-radius: 10px; padding: 11px 13px; outline: none; background: white; }
+.field:focus { border-color: #8b2941; box-shadow: 0 0 0 3px rgba(139, 41, 65, .1); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 10px; padding: 11px 16px; font-weight: 650; transition: .15s; cursor: pointer; }
+.btn-primary { background: #702035; color: white; border: 1px solid #702035; }
+.btn-primary:hover { background: #59192b; }
+.btn-secondary { background: white; border: 1px solid #e5dedb; color: #46383b; }
+.btn-secondary:hover { background: #fbf5f6; }
+@media print {
+  @page { size: A4; margin: 12mm; }
+  body { background: #fff !important; color: #111 !important; }
+  aside, body header, .print\:hidden { display: none !important; }
+  body main { max-width: none !important; padding: 0 !important; }
+  .invoice-paper { max-width: none !important; padding: 0 !important; box-shadow: none !important; }
+  .invoice-paper * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  a { text-decoration: none !important; }
+}

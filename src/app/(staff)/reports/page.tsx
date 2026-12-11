@@ -1,0 +1,34 @@
+﻿import Link from "next/link";
+import { requireAdmin } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import { PrintButton } from "@/components/print-button";
+
+const money=(n:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(n||0);
+export default async function ReportsPage({searchParams}:{searchParams:Promise<{from?:string;to?:string}>}){
+  await requireAdmin(); const sp=await searchParams; const supabase=await createClient();
+  let iq=supabase.from("invoices").select("id,invoice_number,invoice_type,status,customer_name,customer_id,invoice_date,grand_total,amount_received,cgst_total,sgst_total,igst_total").order("invoice_date",{ascending:false}).limit(5000);
+  let pq=supabase.from("payments").select("amount,received_at,mode,receipt_number").order("received_at",{ascending:false}).limit(10000);
+  let oq=supabase.from("orders").select("id,order_number,status,booking_date,expected_delivery").order("created_at",{ascending:false}).limit(5000);
+  if(sp.from){iq=iq.gte("invoice_date",sp.from);pq=pq.gte("received_at",sp.from);oq=oq.gte("booking_date",sp.from);}
+  if(sp.to){iq=iq.lte("invoice_date",sp.to);pq=pq.lte("received_at",`${sp.to}T23:59:59`);oq=oq.lte("booking_date",sp.to);}
+  const [{data:invoices},{data:payments},{data:orders},{data:stock}]=await Promise.all([iq,pq,oq,supabase.from("inventory_items").select("id,name,category,quantity,unit,low_stock_threshold,purchase_price,is_active").order("name")]);
+  const issued=(invoices??[]).filter(i=>i.status==="issued");
+  const sales=issued.reduce((n,i)=>n+Number(i.grand_total),0); const collected=(payments??[]).reduce((n,p)=>n+Number(p.amount),0);
+  const dues=issued.reduce((n,i)=>n+Math.max(Number(i.grand_total)-Number(i.amount_received),0),0);
+  const grouped=new Map<string,{count:number;sales:number}>();
+  for(const invoice of issued){const key=invoice.invoice_date.slice(0,7);const entry=grouped.get(key)??{count:0,sales:0};entry.count++;entry.sales+=Number(invoice.grand_total);grouped.set(key,entry);}
+  const customers=new Map<string,number>(); for(const i of issued)customers.set(i.customer_name,(customers.get(i.customer_name)??0)+Number(i.grand_total));
+  const topCustomers=[...customers.entries()].sort((a,b)=>b[1]-a[1]).slice(0,10);
+  const stages=new Map<string,number>();for(const o of orders??[])stages.set(o.status,(stages.get(o.status)??0)+1);
+  const lowStock=(stock??[]).filter(i=>i.is_active&&Number(i.quantity)<=Number(i.low_stock_threshold));
+  const exports=[ ["sales","Sales by invoice"],["collections","Payment collection"],["dues","Outstanding dues"],["inventory","Inventory"],["orders","Order status"],["cancelled","Cancelled invoices"] ];
+  const query=new URLSearchParams({...(sp.from?{from:sp.from}:{}),...(sp.to?{to:sp.to}:{})}).toString();
+  return <><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-sm text-stone-500">Live reports from invoices, receipts, orders, and stock</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">Reports</h1></div><div className="flex gap-2 print:hidden"><a className="btn btn-secondary" href={`/api/reports/export?type=sales&${query}`}>Export selected report</a><PrintButton/></div></div>
+    <form className="panel mt-5 grid gap-3 p-4 sm:grid-cols-3"><label className="text-xs font-semibold">From<input className="field mt-1" name="from" type="date" defaultValue={sp.from}/></label><label className="text-xs font-semibold">To<input className="field mt-1" name="to" type="date" defaultValue={sp.to}/></label><button className="btn btn-primary self-end">Apply date range</button></form>
+    <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Card label="Invoice sales" value={money(sales)} detail={`${issued.length} active invoices`}/><Card label="Payments collected" value={money(collected)} detail="Receipts in selected date range"/><Card label="Outstanding dues" value={money(dues)} detail="Across active invoices"/><Card label="Orders booked" value={String(orders?.length??0)} detail="In selected date range"/></div>
+    <div className="mt-5 grid gap-5 xl:grid-cols-2"><ReportTable title="Monthly sales" headers={["Month","Invoices","Sales"]} rows={[...grouped.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([month,v])=>[month,String(v.count),money(v.sales)])}/><ReportTable title="Customer-wise sales" headers={["Customer","Sales"]} rows={topCustomers.map(([name,value])=>[name,money(value)])}/><ReportTable title="Order and production status" headers={["Status","Orders"]} rows={[...stages.entries()].sort((a,b)=>b[1]-a[1]).map(([stage,count])=>[stage,String(count)])}/><ReportTable title="GST / Non-GST sales" headers={["Invoice type","Count","Sales","CGST","SGST","IGST"]} rows={["gst","non_gst"].map(type=>{const group=issued.filter(i=>i.invoice_type===type);return [type==="gst"?"GST":"Non-GST",String(group.length),money(group.reduce((n,i)=>n+Number(i.grand_total),0)),money(group.reduce((n,i)=>n+Number(i.cgst_total),0)),money(group.reduce((n,i)=>n+Number(i.sgst_total),0)),money(group.reduce((n,i)=>n+Number(i.igst_total),0))]})}/><ReportTable title="Low-stock items" headers={["Item","Category","On hand","Threshold"]} rows={lowStock.map(i=>[i.name,i.category,`${i.quantity} ${i.unit}`,`${i.low_stock_threshold} ${i.unit}`])}/><ReportTable title="Cancelled invoices" headers={["Invoice","Date","Customer","Amount"]} rows={(invoices??[]).filter(i=>i.status==="cancelled").map(i=>[i.invoice_number,i.invoice_date,i.customer_name,money(Number(i.grand_total))])}/></div>
+    <div className="mt-5 flex flex-wrap gap-2 print:hidden">{exports.map(([type,label])=><Link key={type} href={`/api/reports/export?type=${type}&${query}`} className="btn btn-secondary text-xs">CSV Â· {label}</Link>)}</div>
+  </>;
+}
+function Card({label,value,detail}:{label:string;value:string;detail:string}){return <div className="panel p-4"><p className="text-xs text-stone-500">{label}</p><b className="mt-2 block text-xl">{value}</b><p className="mt-1 text-xs text-stone-500">{detail}</p></div>}
+function ReportTable({title,headers,rows}:{title:string;headers:string[];rows:string[][]}){return <section className="panel overflow-hidden"><div className="p-4"><h2 className="font-semibold">{title}</h2></div><div className="overflow-x-auto"><table className="w-full min-w-[420px] text-left text-sm"><thead className="bg-stone-50 text-xs text-stone-500"><tr>{headers.map(h=><th key={h} className="px-4 py-2.5">{h}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i} className="border-t border-stone-100">{row.map((cell,j)=><td key={j} className="px-4 py-2.5">{cell}</td>)}</tr>)}{!rows.length&&<tr><td colSpan={headers.length} className="px-4 py-8 text-center text-stone-400">No data in this date range.</td></tr>}</tbody></table></div></section>}

@@ -1,16 +1,123 @@
-﻿import { requireAdmin } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
-import { MessageCircle, ShieldCheck } from "lucide-react";
+﻿import Link from "next/link";
+import { AlertTriangle, CheckCircle2, MessageCircle } from "lucide-react";
+import { requireAdmin } from "@/lib/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isWhatsAppConfigured } from "@/lib/whatsapp";
+import { singleRel } from "@/lib/types";
+import { WhatsAppRetryButton } from "@/components/whatsapp-retry-button";
 
-export default async function CommunicationsPage(){
-  await requireAdmin();const supabase=await createClient();
-  const {data:orders}=await supabase.from("orders").select("id,order_number,tracking_id,status,expected_delivery,created_at,customers(id,name,whatsapp)").order("created_at",{ascending:false}).limit(100);
-  const customerIds=[...new Set((orders??[]).map(o=>o.customers?.id).filter(Boolean))] as string[];
-  const {data:privateRows}=customerIds.length?await supabase.rpc("get_customers_private",{p_customer_ids:customerIds}):{data:[]};
-  const consent=new Map(((privateRows??[]) as {id:string;whatsapp_opt_in:boolean;whatsapp_opt_in_at:string|null;whatsapp_opt_out_at:string|null}[]).map(c=>[c.id,c]));
-  const base=(process.env.NEXT_PUBLIC_SITE_URL??"http://localhost:3000").replace(/\/$/,"");
-  const eligible=(orders??[]).filter(o=>o.customers?.id&&consent.get(o.customers.id)?.whatsapp_opt_in&&o.customers.whatsapp);
-  return <><div><p className="text-sm text-stone-500">Consent-aware customer communication</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">WhatsApp drafts</h1></div><div className="mt-5 flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900"><ShieldCheck className="mt-1 shrink-0" size={18}/><p><b>Manual handoff only.</b> Each button opens WhatsApp with a draft for staff to review and send. This does not send automatically and cannot confirm delivery or read status. Customers without recorded opt-in are excluded.</p></div>
-    <section className="panel mt-5 overflow-hidden"><div className="p-5"><h2 className="font-semibold">Recent orders with recorded WhatsApp consent</h2><p className="mt-1 text-sm text-stone-500">Up to 100 recent orders. Opt-in and opt-out timestamps are kept on the customer record.</p></div><div className="divide-y divide-stone-100">{eligible.map(order=>{const phone=order.customers!.whatsapp!.replace(/\D/g,"");const trackUrl=`${base}/track/${order.tracking_id}`;const text=`Hello ${order.customers!.name}, your DESIGNER SHAAD order ${order.order_number} is now ${order.status}. Expected delivery: ${order.expected_delivery??"We will confirm soon"}. Track: ${trackUrl}`;const href=`https://wa.me/${phone}?text=${encodeURIComponent(text)}`;return <div key={order.id} className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center"><div><p className="font-semibold">{order.customers!.name} Â· {order.order_number}</p><p className="mt-1 text-sm text-stone-500">{order.status} Â· Due {order.expected_delivery??"not set"}</p><p className="mt-1 font-mono text-[11px] text-stone-400">{order.tracking_id}</p></div><a href={href} target="_blank" rel="noreferrer" className="btn btn-secondary self-start sm:self-auto"><MessageCircle size={16}/> Open WhatsApp draft</a></div>})}{!eligible.length&&<p className="px-5 py-12 text-center text-sm text-stone-500">No recent order has both a WhatsApp number and recorded consent.</p>}</div></section>
-  </>;
+export default async function CommunicationsPage() {
+  await requireAdmin();
+  const admin = createAdminClient();
+  const configured = isWhatsAppConfigured();
+
+  const { data: logs } = await admin
+    .from("whatsapp_notifications")
+    .select("*, orders(order_number), customers(name)")
+    .order("created_at", { ascending: false })
+    .limit(100);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <p className="text-xs font-bold uppercase tracking-[.18em] text-champagne-700">
+          OFFICIAL WHATSAPP BUSINESS API
+        </p>
+        <h1 className="mt-1 font-serif text-3xl font-semibold text-wine-900">
+          Customer Communication Log
+        </h1>
+      </div>
+
+      {!configured ? (
+        <div className="flex gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <AlertTriangle className="mt-0.5 shrink-0" size={18} />
+          <div>
+            <b>WhatsApp not configured.</b> Stage updates are saved and queued here, but automatic
+            delivery requires <code>WHATSAPP_ACCESS_TOKEN</code> and{" "}
+            <code>WHATSAPP_PHONE_NUMBER_ID</code> in your server environment variables.{" "}
+            <Link href="/settings" className="font-semibold underline">
+              View setup checklist in Settings
+            </Link>
+            .
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <CheckCircle2 size={18} />
+          <span>
+            <b>WhatsApp Business Cloud API connected.</b> Customer-facing stage updates are
+            dispatched automatically for opted-in customers.
+          </span>
+        </div>
+      )}
+
+      <section className="panel overflow-hidden">
+        <div className="border-b border-[#efe7dc] px-5 py-4 sm:px-6">
+          <h2 className="font-serif text-xl font-semibold text-wine-900">
+            Notification Queue &amp; Delivery History
+          </h2>
+          <p className="text-xs text-stone-500">
+            Showing the latest 100 automatic WhatsApp notifications with retry controls
+          </p>
+        </div>
+
+        <div className="divide-y divide-[#f2ebe1]">
+          {logs?.length ? (
+            logs.map((log: any) => {
+              const order = singleRel(log.orders);
+              const customer = singleRel(log.customers);
+              const badgeClass =
+                log.status === "sent" || log.status === "delivered" || log.status === "read"
+                  ? "bg-emerald-50 text-emerald-800"
+                  : log.status === "failed"
+                  ? "bg-rose-50 text-rose-800"
+                  : log.status === "not_configured"
+                  ? "bg-amber-50 text-amber-800"
+                  : "bg-stone-100 text-stone-700";
+
+              return (
+                <div
+                  key={log.id}
+                  className="flex flex-col justify-between gap-4 px-5 py-4 sm:flex-row sm:items-start sm:px-6"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-wine-900">
+                        {order?.order_number ?? "Order"}
+                      </span>
+                      <span className="text-sm text-stone-600">
+                        · {customer?.name ?? "Customer"} ({log.recipient_phone || "No phone"})
+                      </span>
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${badgeClass}`}>
+                        {log.status.replace(/_/g, " ")}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap rounded-xl bg-ivory-50 p-3 text-xs text-stone-700">
+                      {log.message_body}
+                    </p>
+                    {log.error_message && (
+                      <p className="text-xs font-medium text-rose-700">Error: {log.error_message}</p>
+                    )}
+                    <p className="text-[11px] text-stone-400">
+                      {new Date(log.created_at).toLocaleString("en-IN")} · Retries: {log.retry_count}
+                    </p>
+                  </div>
+
+                  {(log.status === "failed" || log.status === "not_configured" || log.status === "pending") && (
+                    <WhatsAppRetryButton notificationId={log.id} />
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            <div className="px-6 py-12 text-center text-sm text-stone-500">
+              <MessageCircle className="mx-auto mb-2 text-stone-300" size={28} />
+              No WhatsApp notifications logged yet. Updates appear here when orders are booked or
+              stages change.
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
 }

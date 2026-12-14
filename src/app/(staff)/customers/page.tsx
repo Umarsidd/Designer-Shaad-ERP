@@ -11,7 +11,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   let query = supabase.from("customers").select("id,name,mobile,whatsapp,email,address,created_at").order("created_at", { ascending: false }).limit(100);
   if (q) query = query.or(`name.ilike.%${q}%,mobile.ilike.%${q}%`);
   const { data: customerRows, error } = await query;
-  let customers = customerRows;
+  let customers: ((NonNullable<typeof customerRows>[number]) & { gstin?: string | null; state_code?: string | null; opening_balance?: number; whatsapp_opt_in?: boolean })[] | null = customerRows;
   if (profile.role === "admin" && customerRows?.length) {
     const { data: privateData } = await supabase.rpc("get_customers_private", { p_customer_ids: customerRows.map((customer) => customer.id) });
     const details = new Map(((privateData ?? []) as { id: string; gstin: string | null; state_code: string | null; opening_balance: number; whatsapp_opt_in: boolean; whatsapp_opt_in_at: string | null; whatsapp_opt_out_at: string | null }[]).map((item) => [item.id, item]));

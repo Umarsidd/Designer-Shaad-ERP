@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { InvoiceLineFields } from "@/components/invoice-line-fields";
 import { createInvoice } from "@/app/actions";
 import { Notice } from "@/components/notice";
+import { singleRel } from "@/lib/types";
 
 export default async function NewInvoicePage({ searchParams }: { searchParams: Promise<{ type?: string; error?: string }> }) {
   await requireAdmin();
@@ -31,7 +32,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: P
           <label className="text-sm font-medium">Place-of-supply state code<input required name="place_of_supply_state_code" inputMode="numeric" pattern="[0-9]{2}" maxLength={2} className="field mt-1.5" placeholder="Actual 2-digit code"/></label>
           <p className="rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900 sm:col-span-2 lg:col-span-4">Choose the treatment and place-of-supply state using the transaction&apos;s actual GST facts. The ERP records your selection; it does not infer place of supply from the customer&apos;s address.</p>
         </>}
-        <label className="text-sm font-medium sm:col-span-2">Related order <span className="font-normal text-stone-400">(optional; enables customer bill link from tracking)</span><select name="order_id" defaultValue="" className="field mt-1.5"><option value="">No order link</option>{orders?.map(order=><option key={order.id} value={order.id}>{order.order_number} Â· {order.customers?.name}</option>)}</select></label>
+        <label className="text-sm font-medium sm:col-span-2">Related order <span className="font-normal text-stone-400">(optional; enables customer bill link from tracking)</span><select name="order_id" defaultValue="" className="field mt-1.5"><option value="">No order link</option>{orders?.map(order=><option key={order.id} value={order.id}>{order.order_number} Â· {singleRel(order.customers)?.name}</option>)}</select></label>
         <label className="text-sm font-medium">Due date<input type="date" name="due_date" className="field mt-1.5"/></label>
         <label className="text-sm font-medium">Invoice template<select name="template_id" defaultValue={templates?.find(t=>t.is_default)?.id??""} className="field mt-1.5"><option value="">System layout</option>{templates?.map(t=><option key={t.id} value={t.id}>{t.name}{t.is_default?" (default)":""}</option>)}</select></label>
         <div className="sm:col-span-2 lg:col-span-4"><h2 className="font-semibold">Line items</h2><p className="mt-1 text-xs text-stone-500">Quantities, discounts, and rates are recalculated and validated in PostgreSQL. Enter the applicable item tax rates.</p></div>
